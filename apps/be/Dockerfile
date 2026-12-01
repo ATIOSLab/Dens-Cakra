@@ -12,7 +12,7 @@ RUN apt-get update \
 COPY . .
 # Workaround WhiskeySockets/Baileys#2858: ack stanza <status> top-level (no-op bila sudah ter-patch).
 # Tanpa ini server menutup stream tiap ~50 menit dengan <stream:error><ack class="status"/></stream:error>.
-RUN node scripts/patch-baileys-status-ack.mjs
+RUN node docker/patch-baileys-status-ack.mjs
 RUN mkdir -p storage
 
 RUN DATABASE_URL=postgresql://build:build@localhost:5432/build npm run prisma:generate
