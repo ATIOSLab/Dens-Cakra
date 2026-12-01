@@ -26,6 +26,7 @@ import makeWASocket, {
 import P from 'pino';
 import * as QRCode from 'qrcode';
 import qrcodeTerminal from 'qrcode-terminal';
+import { getWhatsAppSocksAgent } from './whatsapp-socks-agent.js';
 import {
   AreaResolutionMethod,
   CoordinateSource,
@@ -962,9 +963,16 @@ export class WhatsappBotRuntimeService
       const config = this.readConfig(channel.config);
       const pairingMethod = config.pairingMethod === 'code' ? 'code' : 'qr';
       const botPhoneNumber = this.readPhone(config.botPhoneNumber);
+      const socksAgent = getWhatsAppSocksAgent(process.env.WHATSAPP_SOCKS_PROXY);
+      if (socksAgent) {
+        this.logger.log(
+          `WhatsApp ${channel.code} egress routed via SOCKS proxy (${process.env.WHATSAPP_SOCKS_PROXY})`,
+        );
+      }
 
       const socket = makeWASocket({
         auth: state,
+        agent: socksAgent ?? undefined,
         browser: Browsers.ubuntu(`DENS CAKRA ${channel.code}`),
         connectTimeoutMs: 60_000,
         keepAliveIntervalMs: 15_000,
