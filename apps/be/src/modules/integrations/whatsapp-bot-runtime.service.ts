@@ -1188,12 +1188,26 @@ export class WhatsappBotRuntimeService
 
       const statusCode = (lastDisconnect?.error as Boom | undefined)?.output
         ?.statusCode;
-      const requiresPairing = [
-        DisconnectReason.loggedOut,
-        DisconnectReason.badSession,
-        DisconnectReason.multideviceMismatch,
-        DisconnectReason.forbidden,
-      ].includes(statusCode as DisconnectReason);
+      const closeMessage = this.messageOf(lastDisconnect?.error);
+      /**
+       * Baileys memetakan `<stream:error><ack .../></stream:error>` ke badSession (500):
+       * server menutup stream karena ada stanza yang tidak kita ack (mis. <status>
+       * top-level, upstream WhiskeySockets/Baileys#2858). Sesi tetap sehat — creds utuh
+       * dan JID kembali sama — jadi close semacam ini diperlakukan transien: sesi
+       * dipertahankan dan reconnect cepat (backoff 10 dtk) dijalankan, bukan menunggu
+       * pairing/QR baru lewat watchdog 2 menit.
+       */
+      const transientStreamError =
+        statusCode === DisconnectReason.badSession &&
+        /stream errored/i.test(closeMessage);
+      const requiresPairing =
+        !transientStreamError &&
+        [
+          DisconnectReason.loggedOut,
+          DisconnectReason.badSession,
+          DisconnectReason.multideviceMismatch,
+          DisconnectReason.forbidden,
+        ].includes(statusCode as DisconnectReason);
       /**
        * Backoff bertahap + jitter: percobaan ke-1 10 dtk, lalu 20/40/60 dtk (cap),
        * ±25% acak supaya 10 kanal tidak menyerbu server serentak. Sebelumnya jeda
@@ -1213,7 +1227,7 @@ export class WhatsappBotRuntimeService
         reconnectBaseDelayMs * (0.75 + Math.random() * 0.5),
       );
       this.logger.warn(
-        `WhatsApp channel ${channel.code} closed with status ${statusCode ?? 'unknown'}: ${this.messageOf(lastDisconnect?.error)}`,
+        `WhatsApp channel ${channel.code} closed with status ${statusCode ?? 'unknown'}${transientStreamError ? ' (transient stream error — reconnect cepat)' : ''}: ${closeMessage}`,
       );
 
       await this.persistState(
@@ -1229,7 +1243,7 @@ export class WhatsappBotRuntimeService
           lastDisconnectedAt: new Date(),
           lastError: requiresPairing
             ? 'Sesi WhatsApp tidak dapat digunakan. Hubungkan ulang dengan QR baru.'
-            : `Connection closed with status ${statusCode ?? 'unknown'}.`,
+            : `Connection closed with status ${statusCode ?? 'unknown'}: ${closeMessage}`,
         },
         requiresPairing ? IntegrationStatus.INACTIVE : IntegrationStatus.ERROR,
       );
