@@ -126,9 +126,16 @@ export const env = {
   whatsapp: {
     authRoot: whatsappAuthRoot,
     allowSessionReset: getBoolean('WHATSAPP_ALLOW_SESSION_RESET', false),
+    /**
+     * Batas percobaan reconnect otomatis per kanal. Server WhatsApp kadang
+     * menahan reconnect beberapa menit setelah kick massal; batas lama (3)
+     * membuat kanal "menyerah" lalu menunggu klik manual dari menu Integrasi.
+     * 50 percobaan + backoff bertahap (10/20/40/60 dtk cap) memberi jendela
+     * pemulihan ±35-45 menit tanpa intervensi.
+     */
     autoReconnectMaxAttempts: getNumber(
       'WHATSAPP_AUTO_RECONNECT_MAX_ATTEMPTS',
-      3,
+      50,
     ),
   },
   encryptionKey: getString(

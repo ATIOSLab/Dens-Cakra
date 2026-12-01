@@ -957,10 +957,19 @@ export class WhatsappBotRuntimeService
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
+      const config = this.readConfig(channel.config);
+      /**
+       * Override versi per-kanal (uji aman): set `waVersion` di config kanal
+       * (mis. "2.3000.1050293785") untuk menguji versi WA Web lain pada SATU
+       * kanal tanpa menyentuh kanal lain. Balik = hapus field ⇒ env/default.
+       */
+      const channelWaVersion = parseWaVersion(
+        typeof config.waVersion === 'string' ? config.waVersion : undefined,
+      );
       const version =
+        channelWaVersion ??
         parseWaVersion(process.env.WHATSAPP_WA_VERSION) ??
         DEFAULT_WHATSAPP_WA_VERSION;
-      const config = this.readConfig(channel.config);
       const pairingMethod = config.pairingMethod === 'code' ? 'code' : 'qr';
       const botPhoneNumber = this.readPhone(config.botPhoneNumber);
       const socksAgent = getWhatsAppSocksAgent(process.env.WHATSAPP_SOCKS_PROXY);
@@ -1185,12 +1194,24 @@ export class WhatsappBotRuntimeService
         DisconnectReason.multideviceMismatch,
         DisconnectReason.forbidden,
       ].includes(statusCode as DisconnectReason);
-      const reconnectDelayMs =
+      /**
+       * Backoff bertahap + jitter: percobaan ke-1 10 dtk, lalu 20/40/60 dtk (cap),
+       * ±25% acak supaya 10 kanal tidak menyerbu server serentak. Sebelumnya jeda
+       * tetap 10 dtk dan batas 3 percobaan ⇒ satu kick massal sering berakhir
+       * "menyerah" dan menunggu klik manual dari menu Integrasi.
+       */
+      const reconnectBaseDelayMs =
         statusCode === DisconnectReason.restartRequired
           ? 1_000
           : statusCode === DisconnectReason.unavailableService
             ? 30_000
-            : 10_000;
+            : Math.min(
+                10_000 * 2 ** Math.min(runtime.autoReconnectAttempts, 3),
+                60_000,
+              );
+      const reconnectDelayMs = Math.round(
+        reconnectBaseDelayMs * (0.75 + Math.random() * 0.5),
+      );
       this.logger.warn(
         `WhatsApp channel ${channel.code} closed with status ${statusCode ?? 'unknown'}: ${this.messageOf(lastDisconnect?.error)}`,
       );
