@@ -14,7 +14,6 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   downloadMediaMessage,
-  fetchLatestBaileysVersion,
   generateWAMessageFromContent,
   jidDecode,
   jidNormalizedUser,
@@ -61,6 +60,32 @@ import {
   welcomeMessageFor,
   type WhatsAppReportReply,
 } from './whatsapp-report-flow.service.js';
+
+/**
+ * WhatsApp menolak handshake dari client yang melaporkan versi WA Web yang
+ * usang/rollback (gejala: `405 Connection Failure` tepat setelah koneksi,
+ * QR tidak pernah keluar, badai reconnect 503→405).
+ * `fetchLatestBaileysVersion()` tidak dapat diandalkan: manifest publik dapat
+ * tertinggal dari versi yang benar-benar diterima server (terbukti 01-12-2026:
+ * manifest mengembalikan 2.3000.1043857760 → 405; server menerima
+ * 2.3000.1050293785). Versi di-pin ke rilis terverifikasi; override tanpa
+ * rebuild via env `WHATSAPP_WA_VERSION=2.3000.1050293785`.
+ */
+const DEFAULT_WHATSAPP_WA_VERSION: [number, number, number] = [
+  2, 3000, 1050293785,
+];
+
+function parseWaVersion(
+  raw: string | undefined,
+): [number, number, number] | null {
+  const value = (raw ?? '').trim();
+  if (!value) return null;
+  const parts = value.split('.').map((part) => Number.parseInt(part.trim(), 10));
+  if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part) || part < 0)) {
+    return null;
+  }
+  return parts as [number, number, number];
+}
 
 type RuntimeState = {
   connecting: boolean;
@@ -931,7 +956,9 @@ export class WhatsappBotRuntimeService
 
     try {
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      const { version } = await fetchLatestBaileysVersion();
+      const version =
+        parseWaVersion(process.env.WHATSAPP_WA_VERSION) ??
+        DEFAULT_WHATSAPP_WA_VERSION;
       const config = this.readConfig(channel.config);
       const pairingMethod = config.pairingMethod === 'code' ? 'code' : 'qr';
       const botPhoneNumber = this.readPhone(config.botPhoneNumber);
