@@ -129,23 +129,48 @@ export function JaringExportPdfDialog({
       // Gunakan Next.js React PDF server pipeline
       let response = await fetch(`/api/reports/jaring/buku-profiling/pdf?${params.toString()}`);
 
-      // Fallback ke backend PDFKit jika route Next.js mengembalikan error tertentu
+      // Fallback ke backend PDFKit HANYA bila base URL backend browser dikonfigurasi.
+      // Bila NEXT_PUBLIC_BROWSER_API_BASE_URL kosong, fallback lama membentuk URL relatif
+      // yang menabrak origin sendiri lalu gagal non-JSON, sehingga error sebenarnya dari
+      // route Next.js (mis. 502 BACKEND_REPORT_FETCH_FAILED) tertutup pesan generik.
       if (!response.ok && response.status >= 500) {
         const backendUrl = getBrowserBackendUrl();
-        response = await fetch(`${backendUrl}/api/v1/jaring/export/pdf?${params.toString()}`, {
-          credentials: "include",
-        });
+        if (backendUrl) {
+          const fallbackResponse = await fetch(`${backendUrl}/api/v1/jaring/export/pdf?${params.toString()}`, {
+            credentials: "include",
+          });
+          if (fallbackResponse.ok) {
+            response = fallbackResponse;
+          }
+        }
       }
 
       if (!response.ok) {
-        let errDetail = "Ekspor gagal diproses oleh server.";
-        try {
-          const json = await response.json();
-          if (json.message) errDetail = json.message;
-          if (json.error?.message) errDetail = json.error.message;
-        } catch {
-          // ignore
+        const status = response.status;
+        const contentType = response.headers.get("content-type") ?? "";
+        const bodyText = await response.text().catch(() => "");
+        let errDetail = "";
+
+        if (bodyText && contentType.includes("application/json")) {
+          try {
+            const json = JSON.parse(bodyText) as { message?: string; error?: { message?: string } };
+            errDetail = json.error?.message ?? json.message ?? "";
+          } catch {
+            // fall through to status-based message
+          }
         }
+
+        if (!errDetail && bodyText && !contentType.includes("html")) {
+          errDetail = bodyText.replace(/\s+/g, " ").trim().slice(0, 200);
+        }
+
+        if (!errDetail) {
+          errDetail =
+            status === 502 || status === 504 || status === 524
+              ? `Ekspor melebihi batas waktu server (HTTP ${status}). Persempit cakupan data atau coba lagi beberapa saat.`
+              : `Ekspor gagal diproses oleh server (HTTP ${status}).`;
+        }
+
         throw new Error(errDetail);
       }
 
