@@ -90,6 +90,18 @@ export function JaringExportPdfDialog({
       params.set("includeRecap", String(includeRecap));
       params.set("includeInfographic", String(includeInfographic));
 
+      // Bila seluruh baris terfilter dipilih, daftar id bersifat redundan: filter yang sama
+      // sudah dikirim dan backend mengembalikan himpunan identik. Mengirim 1366 UUID membuat
+      // URL > 53 KB sehingga menembus batas panjang header HTTP (Node ~16 KB) - koneksi ke
+      // origin diputus dan Cloudflare membalas 502 "Ekspor gagal diproses oleh server".
+      // Id hanya dikirim saat pengguna benar-benar memilih subset baris.
+      const filteredUsesUntransmittedFilter =
+        currentFilters.activeStatusFilter === "ACTIVE_SINGLE_MONTH" ||
+        currentFilters.activeStatusFilter === "ACTIVE_MULTI_MONTH";
+      const allFilteredRowsSelected =
+        filteredCount > 0 && !!filteredItemIds && filteredItemIds.length >= filteredCount;
+      const omitJaringIds = allFilteredRowsSelected && !filteredUsesUntransmittedFilter;
+
       if (exportScope === "filtered") {
         if (currentFilters.search?.trim()) {
           params.set("search", currentFilters.search.trim());
@@ -119,12 +131,23 @@ export function JaringExportPdfDialog({
         if (currentFilters.serverAreaId) {
           params.set("areaId", currentFilters.serverAreaId);
         }
-        if (filteredItemIds && filteredItemIds.length > 0) {
+        if (!omitJaringIds && filteredItemIds && filteredItemIds.length > 0) {
           params.set("jaringIds", filteredItemIds.join(","));
         }
       }
       // Syarat mutlak: Dokumen ini hanya mengekspor data Jaring yang berstatus Terverifikasi
       params.set("registrationStatus", "APPROVED");
+
+      // Pagar keselamatan: bila daftar id eksplisit masih terlalu panjang, batas panjang
+      // header HTTP membuat request mati sebelum sampai server. Beri pesan yang jelas
+      // alih-alih kegagalan generik "Ekspor gagal diproses oleh server".
+      if ((params.get("jaringIds") ?? "").length > 12000) {
+        toast.error(
+          "Pilihan data terlalu banyak untuk dikirim sekaligus. Gunakan cakupan penuh atau persempit filter lebih dulu.",
+        );
+        setIsDownloading(false);
+        return;
+      }
 
       // Gunakan Next.js React PDF server pipeline
       let response = await fetch(`/api/reports/jaring/buku-profiling/pdf?${params.toString()}`);
